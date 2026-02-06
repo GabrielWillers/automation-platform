@@ -1,0 +1,311 @@
+groups:
+  # ==========================================
+  # Service Health Alerts
+  # ==========================================
+  - name: service_health
+    interval: 30s
+    rules:
+      - alert: ServiceDown
+        expr: up{job=~"email-ingest|preprocessing|rag-retrieval|knowledge-filter|ai-response|conversation-memory|email-response"} == 0
+        for: 2m
+        labels:
+          severity: critical
+          category: availability
+        annotations:
+          summary: "Service {{ $labels.job }} is down"
+          description: "Service {{ $labels.job }} has been down for more than 2 minutes. Check logs and container status."
+          action: "Run: docker logs {{ $labels.job }} && docker ps -a | grep {{ $labels.job }}"
+
+      - alert: ServiceRestartLoop
+        expr: rate(up{job=~"email-ingest|preprocessing|rag-retrieval|knowledge-filter|ai-response|conversation-memory|email-response"}[5m]) > 0.5
+        for: 5m
+        labels:
+          severity: warning
+          category: stability
+        annotations:
+          summary: "Service {{ $labels.job }} is restarting frequently"
+          description: "Service {{ $labels.job }} has restarted {{ $value }} times in the last 5 minutes."
+
+  # ==========================================
+  # RabbitMQ Queue Alerts
+  # ==========================================
+  - name: queue_health
+    interval: 30s
+    rules:
+      - alert: QueueDepthHigh
+        expr: rabbitmq_queue_messages{queue!~".*dlq.*"} > 1000
+        for: 5m
+        labels:
+          severity: warning
+          category: performance
+        annotations:
+          summary: "High queue depth on {{ $labels.queue }}"
+          description: "Queue {{ $labels.queue }} has {{ $value }} messages pending for more than 5 minutes. This may indicate slow consumer or high load."
+          action: "Check consumer health and consider scaling."
+
+      - alert: QueueDepthCritical
+        expr: rabbitmq_queue_messages{queue!~".*dlq.*"} > 5000
+        for: 10m
+        labels:
+          severity: critical
+          category: performance
+        annotations:
+          summary: "Critical queue depth on {{ $labels.queue }}"
+          description: "Queue {{ $labels.queue }} has {{ $value }} messages. System may be overloaded or consumer is failing."
+
+      - alert: DeadLetterQueueNotEmpty
+        expr: rabbitmq_queue_messages{queue=~".*dlq.*"} > 0
+        for: 10m
+        labels:
+          severity: warning
+          category: reliability
+        annotations:
+          summary: "Messages in dead letter queue {{ $labels.queue }}"
+          description: "DLQ {{ $labels.queue }} has {{ $value }} failed messages that need manual review."
+          action: "Inspect DLQ messages via RabbitMQ Management UI at http://localhost:15672"
+
+      - alert: DeadLetterQueueCritical
+        expr: rabbitmq_queue_messages{queue=~".*dlq.*"} > 100
+        for: 30m
+        labels:
+          severity: critical
+          category: reliability
+        annotations:
+          summary: "Large number of failed messages in {{ $labels.queue }}"
+          description: "DLQ {{ $labels.queue }} has {{ $value }} failed messages. Investigate root cause immediately."
+
+      - alert: QueueConsumerDown
+        expr: rabbitmq_queue_consumers == 0 AND rabbitmq_queue_messages > 0
+        for: 5m
+        labels:
+          severity: critical
+          category: availability
+        annotations:
+          summary: "No consumers for queue {{ $labels.queue }}"
+          description: "Queue {{ $labels.queue }} has messages but no active consumers. Service may be down."
+
+  # ==========================================
+  # Performance Alerts
+  # ==========================================
+  - name: performance
+    interval: 30s
+    rules:
+      - alert: HighRequestLatency
+        expr: histogram_quantile(0.95, rate(http_request_duration_seconds_bucket[5m])) > 2
+        for: 5m
+        labels:
+          severity: warning
+          category: performance
+        annotations:
+          summary: "High request latency on {{ $labels.service }}"
+          description: "95th percentile latency is {{ $value }}s for {{ $labels.service }}. Normal is < 2s."
+
+      - alert: HighRequestLatencyCritical
+        expr: histogram_quantile(0.95, rate(http_request_duration_seconds_bucket[5m])) > 10
+        for: 5m
+        labels:
+          severity: critical
+          category: performance
+        annotations:
+          summary: "Critical request latency on {{ $labels.service }}"
+          description: "95th percentile latency is {{ $value }}s for {{ $labels.service }}. Service is severely degraded."
+
+      - alert: HighQueueProcessingTime
+        expr: histogram_quantile(0.95, rate(queue_processing_duration_seconds_bucket[5m])) > 30
+        for: 5m
+        labels:
+          severity: warning
+          category: performance
+        annotations:
+          summary: "Slow queue processing on {{ $labels.service }}"
+          description: "95th percentile queue processing time is {{ $value }}s for {{ $labels.service }}."
+
+  # ==========================================
+  # Error Rate Alerts
+  # ==========================================
+  - name: error_rates
+    interval: 30s
+    rules:
+      - alert: HighHTTPErrorRate
+        expr: rate(http_requests_total{status=~"5.."}[5m]) / rate(http_requests_total[5m]) > 0.05
+        for: 5m
+        labels:
+          severity: warning
+          category: reliability
+        annotations:
+          summary: "High HTTP error rate on {{ $labels.service }}"
+          description: "Error rate is {{ $value | humanizePercentage }} for {{ $labels.service }} endpoint {{ $labels.endpoint }}."
+
+      - alert: HighHTTPErrorRateCritical
+        expr: rate(http_requests_total{status=~"5.."}[5m]) / rate(http_requests_total[5m]) > 0.20
+        for: 5m
+        labels:
+          severity: critical
+          category: reliability
+        annotations:
+          summary: "Critical HTTP error rate on {{ $labels.service }}"
+          description: "Error rate is {{ $value | humanizePercentage }} for {{ $labels.service }}. More than 20% of requests are failing."
+
+      - alert: HighQueueFailureRate
+        expr: rate(queue_messages_failed_total[5m]) > 0.1
+        for: 5m
+        labels:
+          severity: warning
+          category: reliability
+        annotations:
+          summary: "High queue message failure rate on {{ $labels.service }}"
+          description: "{{ $labels.service }} is failing to process {{ $value }} messages/second from {{ $labels.queue }}."
+
+  # ==========================================
+  # External API Alerts
+  # ==========================================
+  - name: external_apis
+    interval: 30s
+    rules:
+      - alert: OpenAIAPIErrors
+        expr: rate(external_api_calls_total{api_name="openai",status="error"}[5m]) > 0.1
+        for: 5m
+        labels:
+          severity: warning
+          category: external_dependency
+        annotations:
+          summary: "High error rate for OpenAI API"
+          description: "{{ $labels.service }} is experiencing {{ $value }} errors/second calling OpenAI {{ $labels.operation }}."
+
+      - alert: OpenAIRateLimited
+        expr: rate(external_api_rate_limited_total{api_name="openai"}[5m]) > 0
+        for: 2m
+        labels:
+          severity: warning
+          category: external_dependency
+        annotations:
+          summary: "OpenAI API rate limit reached"
+          description: "{{ $labels.service }} is being rate limited by OpenAI. Consider increasing tier or implementing better rate limiting."
+
+      - alert: PineconeAPIErrors
+        expr: rate(external_api_calls_total{api_name="pinecone",status="error"}[5m]) > 0.1
+        for: 5m
+        labels:
+          severity: warning
+          category: external_dependency
+        annotations:
+          summary: "High error rate for Pinecone API"
+          description: "{{ $labels.service }} is experiencing {{ $value }} errors/second calling Pinecone."
+
+      - alert: GmailAPIErrors
+        expr: rate(external_api_calls_total{api_name="gmail",status="error"}[5m]) > 0.1
+        for: 5m
+        labels:
+          severity: warning
+          category: external_dependency
+        annotations:
+          summary: "High error rate for Gmail API"
+          description: "{{ $labels.service }} is experiencing {{ $value }} errors/second calling Gmail API."
+
+  # ==========================================
+  # Database Alerts
+  # ==========================================
+  - name: database
+    interval: 30s
+    rules:
+      - alert: HighDatabaseQueryLatency
+        expr: histogram_quantile(0.95, rate(database_queries_duration_seconds_bucket[5m])) > 1
+        for: 5m
+        labels:
+          severity: warning
+          category: performance
+        annotations:
+          summary: "Slow database queries on {{ $labels.service }}"
+          description: "95th percentile database query time is {{ $value }}s. Consider optimizing queries or adding indexes."
+
+      - alert: DatabaseConnectionPoolExhaustion
+        expr: database_connections_active / (database_connections_active + database_connections_idle) > 0.8
+        for: 5m
+        labels:
+          severity: warning
+          category: resource
+        annotations:
+          summary: "Database connection pool nearly exhausted"
+          description: "{{ $labels.service }} is using {{ $value | humanizePercentage }} of available database connections."
+
+      - alert: HighDatabaseErrorRate
+        expr: rate(database_queries_total{status="error"}[5m]) > 0.05
+        for: 5m
+        labels:
+          severity: warning
+          category: reliability
+        annotations:
+          summary: "High database error rate"
+          description: "{{ $labels.service }} is experiencing {{ $value }} database errors/second."
+
+  # ==========================================
+  # Business Metrics Alerts
+  # ==========================================
+  - name: business_metrics
+    interval: 1m
+    rules:
+      - alert: LowEmailProcessingRate
+        expr: rate(emails_processed_total{status="success"}[10m]) < 0.01
+        for: 30m
+        labels:
+          severity: warning
+          category: business
+        annotations:
+          summary: "Very low email processing rate"
+          description: "System is processing less than 1 email per 10 minutes. Check if emails are coming in or if there's a processing issue."
+
+      - alert: HighEmailFailureRate
+        expr: rate(emails_processed_total{status="failed"}[5m]) / rate(emails_processed_total[5m]) > 0.20
+        for: 5m
+        labels:
+          severity: critical
+          category: business
+        annotations:
+          summary: "High email processing failure rate"
+          description: "{{ $value | humanizePercentage }} of emails are failing to process."
+
+      - alert: LowRAGConfidenceScores
+        expr: histogram_quantile(0.50, rate(rag_query_scores_bucket[10m])) < 0.30
+        for: 15m
+        labels:
+          severity: warning
+          category: quality
+        annotations:
+          summary: "Low RAG confidence scores"
+          description: "Median RAG score is {{ $value }}. Knowledge base may need updating or queries are too generic."
+
+  # ==========================================
+  # RabbitMQ Broker Alerts
+  # ==========================================
+  - name: rabbitmq_broker
+    interval: 30s
+    rules:
+      - alert: RabbitMQDown
+        expr: up{job="rabbitmq"} == 0
+        for: 2m
+        labels:
+          severity: critical
+          category: availability
+        annotations:
+          summary: "RabbitMQ broker is down"
+          description: "RabbitMQ message broker is not responding. All queue-based processing is halted."
+
+      - alert: RabbitMQHighMemoryUsage
+        expr: rabbitmq_node_mem_used / rabbitmq_node_mem_limit > 0.80
+        for: 5m
+        labels:
+          severity: warning
+          category: resource
+        annotations:
+          summary: "RabbitMQ high memory usage"
+          description: "RabbitMQ is using {{ $value | humanizePercentage }} of available memory."
+
+      - alert: RabbitMQHighDiskUsage
+        expr: rabbitmq_node_disk_free < 2000000000
+        for: 5m
+        labels:
+          severity: warning
+          category: resource
+        annotations:
+          summary: "RabbitMQ low disk space"
+          description: "RabbitMQ has less than 2GB of free disk space remaining."

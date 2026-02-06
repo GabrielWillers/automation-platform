@@ -1,0 +1,77 @@
+global:
+  scrape_interval: 15s
+  evaluation_interval: 15s
+  external_labels:
+    cluster: 'support-automation'
+    environment: 'production'
+
+# Alertmanager configuration (future)
+# alerting:
+#   alertmanagers:
+#     - static_configs:
+#         - targets: ['alertmanager:9093']
+
+rule_files:
+  - 'alerts.yml'
+
+scrape_configs:
+  # Prometheus itself
+  - job_name: 'prometheus'
+    static_configs:
+      - targets: ['localhost:9090']
+
+  # Email Ingest Service
+  - job_name: 'email-ingest'
+    static_configs:
+      - targets: ['email-ingest:9000']
+    metrics_path: '/metrics'
+    scrape_interval: 15s
+
+  # Preprocessing Service
+  - job_name: 'preprocessing'
+    static_configs:
+      - targets: ['preprocessing:9000']
+    metrics_path: '/metrics'
+    scrape_interval: 15s
+
+  # RAG Retrieval Service
+  - job_name: 'rag-retrieval'
+    static_configs:
+      - targets: ['rag-retrieval:9000']
+    metrics_path: '/metrics'
+    scrape_interval: 15s
+
+  # Knowledge Filter Service
+  - job_name: 'knowledge-filter'
+    static_configs:
+      - targets: ['knowledge-filter:9000']
+    metrics_path: '/metrics'
+    scrape_interval: 15s
+
+  # AI Response Service
+  - job_name: 'ai-response'
+    static_configs:
+      - targets: ['ai-response:9000']
+    metrics_path: '/metrics'
+    scrape_interval: 15s
+
+  # Conversation Memory Service
+  - job_name: 'conversation-memory'
+    static_configs:
+      - targets: ['conversation-memory:9000']
+    metrics_path: '/metrics'
+    scrape_interval: 15s
+
+  # Email Response Service
+  - job_name: 'email-response'
+    static_configs:
+      - targets: ['email-response:9000']
+    metrics_path: '/metrics'
+    scrape_interval: 15s
+
+  # RabbitMQ Exporter
+  - job_name: 'rabbitmq'
+    static_configs:
+      - targets: ['rabbitmq-exporter:9419']
+    metrics_path: '/metrics'
+    scrape_interval: 30s

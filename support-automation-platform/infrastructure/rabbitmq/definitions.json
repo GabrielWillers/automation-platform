@@ -1,0 +1,286 @@
+{
+  "rabbit_version": "3.13.0",
+  "rabbitmq_version": "3.13.0",
+  "product_name": "RabbitMQ",
+  "product_version": "3.13.0",
+  "users": [
+    {
+      "name": "support",
+      "password_hash": "HrB5Cg9M7PwROmkR4wX8cP7IxL8jUxv/K0j2QN9Pc6qx2rPF",
+      "hashing_algorithm": "rabbit_password_hashing_sha256",
+      "tags": ["administrator"]
+    }
+  ],
+  "vhosts": [
+    {
+      "name": "/support"
+    }
+  ],
+  "permissions": [
+    {
+      "user": "support",
+      "vhost": "/support",
+      "configure": ".*",
+      "write": ".*",
+      "read": ".*"
+    }
+  ],
+  "topic_permissions": [],
+  "parameters": [],
+  "global_parameters": [
+    {
+      "name": "cluster_name",
+      "value": "support-automation"
+    }
+  ],
+  "policies": [],
+  "queues": [
+    {
+      "name": "preprocessing.email_received",
+      "vhost": "/support",
+      "durable": true,
+      "auto_delete": false,
+      "arguments": {
+        "x-dead-letter-exchange": "support.dlq",
+        "x-dead-letter-routing-key": "preprocessing.email_received.failed",
+        "x-max-length": 10000,
+        "x-message-ttl": 86400000,
+        "x-max-priority": 2
+      }
+    },
+    {
+      "name": "preprocessing.email_received.dlq",
+      "vhost": "/support",
+      "durable": true,
+      "auto_delete": false,
+      "arguments": {}
+    },
+    {
+      "name": "rag-retrieval.text_processed",
+      "vhost": "/support",
+      "durable": true,
+      "auto_delete": false,
+      "arguments": {
+        "x-dead-letter-exchange": "support.dlq",
+        "x-dead-letter-routing-key": "rag-retrieval.text_processed.failed",
+        "x-max-length": 10000,
+        "x-message-ttl": 86400000,
+        "x-max-priority": 2
+      }
+    },
+    {
+      "name": "rag-retrieval.text_processed.dlq",
+      "vhost": "/support",
+      "durable": true,
+      "auto_delete": false,
+      "arguments": {}
+    },
+    {
+      "name": "knowledge-filter.knowledge_retrieved",
+      "vhost": "/support",
+      "durable": true,
+      "auto_delete": false,
+      "arguments": {
+        "x-dead-letter-exchange": "support.dlq",
+        "x-dead-letter-routing-key": "knowledge-filter.knowledge_retrieved.failed",
+        "x-max-length": 10000,
+        "x-message-ttl": 86400000,
+        "x-max-priority": 2
+      }
+    },
+    {
+      "name": "knowledge-filter.knowledge_retrieved.dlq",
+      "vhost": "/support",
+      "durable": true,
+      "auto_delete": false,
+      "arguments": {}
+    },
+    {
+      "name": "ai-response.knowledge_filtered",
+      "vhost": "/support",
+      "durable": true,
+      "auto_delete": false,
+      "arguments": {
+        "x-dead-letter-exchange": "support.dlq",
+        "x-dead-letter-routing-key": "ai-response.knowledge_filtered.failed",
+        "x-max-length": 10000,
+        "x-message-ttl": 86400000,
+        "x-max-priority": 2
+      }
+    },
+    {
+      "name": "ai-response.knowledge_filtered.dlq",
+      "vhost": "/support",
+      "durable": true,
+      "auto_delete": false,
+      "arguments": {}
+    },
+    {
+      "name": "conversation-memory.response_generated",
+      "vhost": "/support",
+      "durable": true,
+      "auto_delete": false,
+      "arguments": {
+        "x-dead-letter-exchange": "support.dlq",
+        "x-dead-letter-routing-key": "conversation-memory.response_generated.failed",
+        "x-max-length": 10000,
+        "x-message-ttl": 86400000,
+        "x-max-priority": 2
+      }
+    },
+    {
+      "name": "conversation-memory.response_generated.dlq",
+      "vhost": "/support",
+      "durable": true,
+      "auto_delete": false,
+      "arguments": {}
+    },
+    {
+      "name": "email-response.conversation_stored",
+      "vhost": "/support",
+      "durable": true,
+      "auto_delete": false,
+      "arguments": {
+        "x-dead-letter-exchange": "support.dlq",
+        "x-dead-letter-routing-key": "email-response.conversation_stored.failed",
+        "x-max-length": 10000,
+        "x-message-ttl": 86400000,
+        "x-max-priority": 2
+      }
+    },
+    {
+      "name": "email-response.conversation_stored.dlq",
+      "vhost": "/support",
+      "durable": true,
+      "auto_delete": false,
+      "arguments": {}
+    }
+  ],
+  "exchanges": [
+    {
+      "name": "support.events",
+      "vhost": "/support",
+      "type": "topic",
+      "durable": true,
+      "auto_delete": false,
+      "internal": false,
+      "arguments": {}
+    },
+    {
+      "name": "support.dlq",
+      "vhost": "/support",
+      "type": "topic",
+      "durable": true,
+      "auto_delete": false,
+      "internal": false,
+      "arguments": {}
+    },
+    {
+      "name": "support.retry",
+      "vhost": "/support",
+      "type": "topic",
+      "durable": true,
+      "auto_delete": false,
+      "internal": false,
+      "arguments": {}
+    }
+  ],
+  "bindings": [
+    {
+      "source": "support.events",
+      "vhost": "/support",
+      "destination": "preprocessing.email_received",
+      "destination_type": "queue",
+      "routing_key": "preprocessing.email_received.*",
+      "arguments": {}
+    },
+    {
+      "source": "support.events",
+      "vhost": "/support",
+      "destination": "rag-retrieval.text_processed",
+      "destination_type": "queue",
+      "routing_key": "rag-retrieval.text_processed.*",
+      "arguments": {}
+    },
+    {
+      "source": "support.events",
+      "vhost": "/support",
+      "destination": "knowledge-filter.knowledge_retrieved",
+      "destination_type": "queue",
+      "routing_key": "knowledge-filter.knowledge_retrieved.*",
+      "arguments": {}
+    },
+    {
+      "source": "support.events",
+      "vhost": "/support",
+      "destination": "ai-response.knowledge_filtered",
+      "destination_type": "queue",
+      "routing_key": "ai-response.knowledge_filtered.*",
+      "arguments": {}
+    },
+    {
+      "source": "support.events",
+      "vhost": "/support",
+      "destination": "conversation-memory.response_generated",
+      "destination_type": "queue",
+      "routing_key": "conversation-memory.response_generated.*",
+      "arguments": {}
+    },
+    {
+      "source": "support.events",
+      "vhost": "/support",
+      "destination": "email-response.conversation_stored",
+      "destination_type": "queue",
+      "routing_key": "email-response.conversation_stored.*",
+      "arguments": {}
+    },
+    {
+      "source": "support.dlq",
+      "vhost": "/support",
+      "destination": "preprocessing.email_received.dlq",
+      "destination_type": "queue",
+      "routing_key": "preprocessing.email_received.failed",
+      "arguments": {}
+    },
+    {
+      "source": "support.dlq",
+      "vhost": "/support",
+      "destination": "rag-retrieval.text_processed.dlq",
+      "destination_type": "queue",
+      "routing_key": "rag-retrieval.text_processed.failed",
+      "arguments": {}
+    },
+    {
+      "source": "support.dlq",
+      "vhost": "/support",
+      "destination": "knowledge-filter.knowledge_retrieved.dlq",
+      "destination_type": "queue",
+      "routing_key": "knowledge-filter.knowledge_retrieved.failed",
+      "arguments": {}
+    },
+    {
+      "source": "support.dlq",
+      "vhost": "/support",
+      "destination": "ai-response.knowledge_filtered.dlq",
+      "destination_type": "queue",
+      "routing_key": "ai-response.knowledge_filtered.failed",
+      "arguments": {}
+    },
+    {
+      "source": "support.dlq",
+      "vhost": "/support",
+      "destination": "conversation-memory.response_generated.dlq",
+      "destination_type": "queue",
+      "routing_key": "conversation-memory.response_generated.failed",
+      "arguments": {}
+    },
+    {
+      "source": "support.dlq",
+      "vhost": "/support",
+      "destination": "email-response.conversation_stored.dlq",
+      "destination_type": "queue",
+      "routing_key": "email-response.conversation_stored.failed",
+      "arguments": {}
+    }
+  ]
+}

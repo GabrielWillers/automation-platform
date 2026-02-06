@@ -1,0 +1,38 @@
+# Dockerfile base para todos os serviços Python
+FROM python:3.11-slim
+
+# Metadados
+LABEL maintainer="suporte@empresa.com"
+LABEL version="1.0.0"
+LABEL description="Base image for Support Automation Platform"
+
+# Variáveis de ambiente
+ENV PYTHONDONTWRITEBYTECODE=1 \
+    PYTHONUNBUFFERED=1 \
+    PIP_NO_CACHE_DIR=1 \
+    PIP_DISABLE_PIP_VERSION_CHECK=1
+
+# Instala dependências do sistema
+RUN apt-get update && apt-get install -y --no-install-recommends \
+    build-essential \
+    curl \
+    && rm -rf /var/lib/apt/lists/*
+
+# Cria usuário não-root
+RUN groupadd -r appgroup && useradd -r -g appgroup appuser
+
+# Diretório de trabalho
+WORKDIR /app
+
+# Copia utilitários compartilhados
+COPY shared /app/shared
+
+# Define usuário
+USER appuser
+
+# Health check padrão
+HEALTHCHECK --interval=30s --timeout=10s --start-period=5s --retries=3 \
+    CMD curl -f http://localhost:${SERVICE_PORT:-8000}/health || exit 1
+
+# Comando padrão (sobrescrito por cada serviço)
+CMD ["python", "-m", "uvicorn", "app.main:app", "--host", "0.0.0.0"]

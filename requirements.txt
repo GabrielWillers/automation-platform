@@ -1,0 +1,12 @@
+# Microserviço de Automação de Suporte
+# Dependências Python
+
+# Clientes oficiais
+openai>=1.12.0
+pinecone-client>=3.0.0
+
+# Processamento de e-mail
+html2text>=2024.2.26
+
+# Utilitários
+python-dotenv>=1.0.0

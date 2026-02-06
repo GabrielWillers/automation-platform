@@ -1,0 +1,444 @@
+version: '3.8'
+
+# ============================================
+# Support Automation Platform
+# Docker Compose - Ambiente Completo
+# ============================================
+
+services:
+  # ==========================================
+  # PostgreSQL Database
+  # ==========================================
+  postgres:
+    image: postgres:15-alpine
+    container_name: support-postgres
+    environment:
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: postgres
+      POSTGRES_DB: support_db
+    ports:
+      - "5432:5432"
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+      - ./infrastructure/docker/init-db.sql:/docker-entrypoint-initdb.d/init.sql
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+    networks:
+      - support-network
+    restart: unless-stopped
+
+  # ==========================================
+  # RabbitMQ Message Broker
+  # ==========================================
+  rabbitmq:
+    image: rabbitmq:3.13-management-alpine
+    container_name: support-rabbitmq
+    hostname: support-rabbitmq
+    ports:
+      - "5672:5672"    # AMQP
+      - "15672:15672"  # Management UI
+    environment:
+      - RABBITMQ_DEFAULT_USER=${RABBITMQ_USER:-support}
+      - RABBITMQ_DEFAULT_PASS=${RABBITMQ_PASS:-support_queue_2026}
+      - RABBITMQ_DEFAULT_VHOST=${RABBITMQ_VHOST:-/support}
+    volumes:
+      - rabbitmq_data:/var/lib/rabbitmq
+      - ./infrastructure/rabbitmq/definitions.json:/etc/rabbitmq/definitions.json:ro
+    healthcheck:
+      test: ["CMD", "rabbitmq-diagnostics", "-q", "ping"]
+      interval: 30s
+      timeout: 10s
+      retries: 5
+      start_period: 40s
+    networks:
+      - support-network
+    restart: unless-stopped
+
+  # ==========================================
+  # Email Ingest Service
+  # ==========================================
+  email-ingest:
+    build:
+      context: .
+      dockerfile: services/email-ingest/Dockerfile
+    container_name: email-ingest
+    ports:
+      - "8001:8001"
+      - "9001:9000"  # Metrics port
+    environment:
+      - SERVICE_NAME=email-ingest
+      - SERVICE_PORT=8001
+      - LOG_LEVEL=INFO
+      - GMAIL_CLIENT_ID=${GMAIL_CLIENT_ID}
+      - GMAIL_CLIENT_SECRET=${GMAIL_CLIENT_SECRET}
+      - GMAIL_REFRESH_TOKEN=${GMAIL_REFRESH_TOKEN}
+      - GMAIL_USER_EMAIL=${GMAIL_USER_EMAIL}
+      - GMAIL_LABEL_TO_PROCESS=${GMAIL_LABEL_TO_PROCESS:-Suporte}
+      - PREPROCESSING_SERVICE_URL=http://preprocessing:8002
+      - ENVIRONMENT=${ENVIRONMENT:-development}
+      # RabbitMQ
+      - RABBITMQ_URL=amqp://${RABBITMQ_USER:-support}:${RABBITMQ_PASS:-support_queue_2026}@rabbitmq:5672/${RABBITMQ_VHOST:-/support}
+      - RABBITMQ_EXCHANGE=${RABBITMQ_EXCHANGE:-support.events}
+      - QUEUE_MODE=${QUEUE_MODE:-dual}
+      - RABBITMQ_PREFETCH_COUNT=${RABBITMQ_PREFETCH_COUNT:-1}
+      # Monitoring
+      - ENABLE_METRICS=${ENABLE_METRICS:-true}
+      - METRICS_PORT=9000
+    depends_on:
+      rabbitmq:
+        condition: service_healthy
+      preprocessing:
+        condition: service_healthy
+    networks:
+      - support-network
+      - monitoring-network
+    restart: unless-stopped
+
+  # ==========================================
+  # Preprocessing Service
+  # ==========================================
+  preprocessing:
+    build:
+      context: .
+      dockerfile: services/preprocessing/Dockerfile
+    container_name: preprocessing
+    ports:
+      - "8002:8002"
+      - "9002:9000"  # Metrics port
+    environment:
+      - SERVICE_NAME=preprocessing
+      - SERVICE_PORT=8002
+      - LOG_LEVEL=INFO
+      - MAX_QUERY_LENGTH=2000
+      - RAG_SERVICE_URL=http://rag-retrieval:8003
+      - ENVIRONMENT=${ENVIRONMENT:-development}
+      # RabbitMQ
+      - RABBITMQ_URL=amqp://${RABBITMQ_USER:-support}:${RABBITMQ_PASS:-support_queue_2026}@rabbitmq:5672/${RABBITMQ_VHOST:-/support}
+      - RABBITMQ_EXCHANGE=${RABBITMQ_EXCHANGE:-support.events}
+      - QUEUE_MODE=${QUEUE_MODE:-dual}
+      - RABBITMQ_PREFETCH_COUNT=${RABBITMQ_PREFETCH_COUNT:-1}
+      # Monitoring
+      - ENABLE_METRICS=${ENABLE_METRICS:-true}
+      - METRICS_PORT=9000
+    depends_on:
+      rabbitmq:
+        condition: service_healthy
+      rag-retrieval:
+        condition: service_healthy
+    networks:
+      - support-network
+      - monitoring-network
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:8002/health"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+
+  # ==========================================
+  # RAG Retrieval Service
+  # ==========================================
+  rag-retrieval:
+    build:
+      context: .
+      dockerfile: services/rag-retrieval/Dockerfile
+    container_name: rag-retrieval
+    ports:
+      - "8003:8003"
+      - "9003:9000"  # Metrics port
+    environment:
+      - SERVICE_NAME=rag-retrieval
+      - SERVICE_PORT=8003
+      - LOG_LEVEL=INFO
+      - OPENAI_API_KEY=${OPENAI_API_KEY}
+      - EMBEDDING_MODEL=text-embedding-ada-002
+      - PINECONE_API_KEY=${PINECONE_API_KEY}
+      - PINECONE_ENVIRONMENT=${PINECONE_ENVIRONMENT}
+      - PINECONE_INDEX_NAME=${PINECONE_INDEX_NAME}
+      - KNOWLEDGE_FILTER_URL=http://knowledge-filter:8004
+      - ENVIRONMENT=${ENVIRONMENT:-development}
+      # RabbitMQ
+      - RABBITMQ_URL=amqp://${RABBITMQ_USER:-support}:${RABBITMQ_PASS:-support_queue_2026}@rabbitmq:5672/${RABBITMQ_VHOST:-/support}
+      - RABBITMQ_EXCHANGE=${RABBITMQ_EXCHANGE:-support.events}
+      - QUEUE_MODE=${QUEUE_MODE:-dual}
+      - RABBITMQ_PREFETCH_COUNT=${RABBITMQ_PREFETCH_COUNT:-1}
+      # Monitoring
+      - ENABLE_METRICS=${ENABLE_METRICS:-true}
+      - METRICS_PORT=9000
+    depends_on:
+      rabbitmq:
+        condition: service_healthy
+      knowledge-filter:
+        condition: service_healthy
+    networks:
+      - support-network
+      - monitoring-network
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:8003/health"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+
+  # ==========================================
+  # Knowledge Filter Service
+  # ==========================================
+  knowledge-filter:
+    build:
+      context: .
+      dockerfile: services/knowledge-filter/Dockerfile
+    container_name: knowledge-filter
+    ports:
+      - "8004:8004"
+      - "9004:9000"  # Metrics port
+    environment:
+      - SERVICE_NAME=knowledge-filter
+      - SERVICE_PORT=8004
+      - LOG_LEVEL=INFO
+      - MIN_SCORE_THRESHOLD=0.50
+      - HIGH_CONFIDENCE_THRESHOLD=0.75
+      - AI_RESPONSE_URL=http://ai-response:8005
+      - ENVIRONMENT=${ENVIRONMENT:-development}
+      # RabbitMQ
+      - RABBITMQ_URL=amqp://${RABBITMQ_USER:-support}:${RABBITMQ_PASS:-support_queue_2026}@rabbitmq:5672/${RABBITMQ_VHOST:-/support}
+      - RABBITMQ_EXCHANGE=${RABBITMQ_EXCHANGE:-support.events}
+      - QUEUE_MODE=${QUEUE_MODE:-dual}
+      - RABBITMQ_PREFETCH_COUNT=${RABBITMQ_PREFETCH_COUNT:-1}
+      # Monitoring
+      - ENABLE_METRICS=${ENABLE_METRICS:-true}
+      - METRICS_PORT=9000
+    depends_on:
+      rabbitmq:
+        condition: service_healthy
+      ai-response:
+        condition: service_healthy
+    networks:
+      - support-network
+      - monitoring-network
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:8004/health"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+
+  # ==========================================
+  # AI Response Service
+  # ==========================================
+  ai-response:
+    build:
+      context: .
+      dockerfile: services/ai-response/Dockerfile
+    container_name: ai-response
+    ports:
+      - "8005:8005"
+      - "9005:9000"  # Metrics port
+    environment:
+      - SERVICE_NAME=ai-response
+      - SERVICE_PORT=8005
+      - LOG_LEVEL=INFO
+      - OPENAI_API_KEY=${OPENAI_API_KEY}
+      - OPENAI_MODEL=${OPENAI_MODEL:-gpt-4-turbo-preview}
+      - COMPANY_NAME=${COMPANY_NAME:-Suporte Técnico}
+      - COMPANY_SIGNATURE=${COMPANY_SIGNATURE:-Equipe de Suporte}
+      - TIMEZONE=America/Sao_Paulo
+      - CONVERSATION_MEMORY_URL=http://conversation-memory:8006
+      - ENVIRONMENT=${ENVIRONMENT:-development}
+      # RabbitMQ
+      - RABBITMQ_URL=amqp://${RABBITMQ_USER:-support}:${RABBITMQ_PASS:-support_queue_2026}@rabbitmq:5672/${RABBITMQ_VHOST:-/support}
+      - RABBITMQ_EXCHANGE=${RABBITMQ_EXCHANGE:-support.events}
+      - QUEUE_MODE=${QUEUE_MODE:-dual}
+      - RABBITMQ_PREFETCH_COUNT=${RABBITMQ_PREFETCH_COUNT:-1}
+      # Monitoring
+      - ENABLE_METRICS=${ENABLE_METRICS:-true}
+      - METRICS_PORT=9000
+    depends_on:
+      rabbitmq:
+        condition: service_healthy
+      conversation-memory:
+        condition: service_healthy
+    networks:
+      - support-network
+      - monitoring-network
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:8005/health"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+
+  # ==========================================
+  # Conversation Memory Service
+  # ==========================================
+  conversation-memory:
+    build:
+      context: .
+      dockerfile: services/conversation-memory/Dockerfile
+    container_name: conversation-memory
+    ports:
+      - "8006:8006"
+      - "9006:9000"  # Metrics port
+    environment:
+      - SERVICE_NAME=conversation-memory
+      - SERVICE_PORT=8006
+      - LOG_LEVEL=INFO
+      - DATABASE_URL=postgresql+asyncpg://postgres:postgres@postgres:5432/support_db
+      - EMAIL_RESPONSE_URL=http://email-response:8007
+      - ENVIRONMENT=${ENVIRONMENT:-development}
+      # RabbitMQ
+      - RABBITMQ_URL=amqp://${RABBITMQ_USER:-support}:${RABBITMQ_PASS:-support_queue_2026}@rabbitmq:5672/${RABBITMQ_VHOST:-/support}
+      - RABBITMQ_EXCHANGE=${RABBITMQ_EXCHANGE:-support.events}
+      - QUEUE_MODE=${QUEUE_MODE:-dual}
+      - RABBITMQ_PREFETCH_COUNT=${RABBITMQ_PREFETCH_COUNT:-1}
+      # Monitoring
+      - ENABLE_METRICS=${ENABLE_METRICS:-true}
+      - METRICS_PORT=9000
+    depends_on:
+      rabbitmq:
+        condition: service_healthy
+      postgres:
+        condition: service_healthy
+      email-response:
+        condition: service_healthy
+    networks:
+      - support-network
+      - monitoring-network
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:8006/health"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+
+  # ==========================================
+  # Email Response Service
+  # ==========================================
+  email-response:
+    build:
+      context: .
+      dockerfile: services/email-response/Dockerfile
+    container_name: email-response
+    ports:
+      - "8007:8007"
+      - "9007:9000"  # Metrics port
+    environment:
+      - SERVICE_NAME=email-response
+      - SERVICE_PORT=8007
+      - LOG_LEVEL=INFO
+      - GMAIL_CLIENT_ID=${GMAIL_CLIENT_ID}
+      - GMAIL_CLIENT_SECRET=${GMAIL_CLIENT_SECRET}
+      - GMAIL_REFRESH_TOKEN=${GMAIL_REFRESH_TOKEN}
+      - GMAIL_USER_EMAIL=${GMAIL_USER_EMAIL}
+      - GMAIL_LABEL_TO_REMOVE=${GMAIL_LABEL_TO_PROCESS:-Suporte}
+      - FROM_NAME=${COMPANY_NAME:-Suporte Técnico}
+      - ENVIRONMENT=${ENVIRONMENT:-development}
+      # RabbitMQ
+      - RABBITMQ_URL=amqp://${RABBITMQ_USER:-support}:${RABBITMQ_PASS:-support_queue_2026}@rabbitmq:5672/${RABBITMQ_VHOST:-/support}
+      - RABBITMQ_EXCHANGE=${RABBITMQ_EXCHANGE:-support.events}
+      - QUEUE_MODE=${QUEUE_MODE:-dual}
+      - RABBITMQ_PREFETCH_COUNT=${RABBITMQ_PREFETCH_COUNT:-1}
+      # Monitoring
+      - ENABLE_METRICS=${ENABLE_METRICS:-true}
+      - METRICS_PORT=9000
+    depends_on:
+      rabbitmq:
+        condition: service_healthy
+    networks:
+      - support-network
+      - monitoring-network
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:8007/health"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+
+  # ==========================================
+  # RabbitMQ Exporter (Prometheus)
+  # ==========================================
+  rabbitmq-exporter:
+    image: kbudde/rabbitmq-exporter:latest
+    container_name: rabbitmq-exporter
+    environment:
+      - RABBIT_URL=http://rabbitmq:15672
+      - RABBIT_USER=${RABBITMQ_USER:-support}
+      - RABBIT_PASSWORD=${RABBITMQ_PASS:-support_queue_2026}
+      - PUBLISH_PORT=9419
+    ports:
+      - "9419:9419"
+    depends_on:
+      rabbitmq:
+        condition: service_healthy
+    networks:
+      - support-network
+      - monitoring-network
+    restart: unless-stopped
+
+  # ==========================================
+  # Prometheus
+  # ==========================================
+  prometheus:
+    image: prom/prometheus:v3.2.0
+    container_name: support-prometheus
+    ports:
+      - "9090:9090"
+    volumes:
+      - ./prometheus/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+      - ./prometheus/alerts.yml:/etc/prometheus/alerts.yml:ro
+      - prometheus_data:/prometheus
+    command:
+      - '--config.file=/etc/prometheus/prometheus.yml'
+      - '--storage.tsdb.path=/prometheus'
+      - '--web.enable-lifecycle'
+    networks:
+      - monitoring-network
+    restart: unless-stopped
+
+  # ==========================================
+  # Grafana
+  # ==========================================
+  grafana:
+    image: grafana/grafana:11.5.0
+    container_name: support-grafana
+    ports:
+      - "3000:3000"
+    environment:
+      - GF_SECURITY_ADMIN_USER=admin
+      - GF_SECURITY_ADMIN_PASSWORD=${GRAFANA_PASSWORD:-admin_grafana_2026}
+      - GF_INSTALL_PLUGINS=
+    volumes:
+      - grafana_data:/var/lib/grafana
+      - ./grafana/provisioning:/etc/grafana/provisioning:ro
+      - ./grafana/dashboards:/var/lib/grafana/dashboards:ro
+    depends_on:
+      - prometheus
+    networks:
+      - monitoring-network
+    restart: unless-stopped
+
+# ==========================================
+# Networks
+# ==========================================
+networks:
+  support-network:
+    driver: bridge
+    name: support-network
+  monitoring-network:
+    driver: bridge
+    name: monitoring-network
+
+# ==========================================
+# Volumes
+# ==========================================
+volumes:
+  postgres_data:
+    name: support-postgres-data
+  rabbitmq_data:
+    name: support-rabbitmq-data
+  prometheus_data:
+    name: support-prometheus-data
+  grafana_data:
+    name: support-grafana-data
